@@ -19,7 +19,7 @@ try {
 // Initial Database Structure
 const initialData = {
   counters: {
-    registration_seq: 2523,
+    registration_seq: 2526,
     payment_seq: 0
   },
   registrations: [],

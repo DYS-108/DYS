@@ -31,7 +31,7 @@ let appConfig = {
   payeeName: 'Discover Your Self',
   supabaseUrl: 'https://phiuzlbeizzxqzxgpbiq.supabase.co',
   supabaseKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBoaXV6bGJlaXp6eHF6eGdwYmlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc3MjExNDEsImV4cCI6MjEwMzI5NzE0MX0.cggUAxqSe4FsfvPvEsPQUKVJy5e_t9kus1KInViXaKU',
-  razorpayKeyId: 'rzp_live_TWovefRP5bpHg0'
+  razorpayKeyId: 'rzp_live_TpknmtxSHUpMFv'
 };
 
 // WhatsApp Group Target Links
@@ -1304,12 +1304,12 @@ async function calculateResultsAndShow(existingRecord) {
 
 // 6-Tier Razorpay Payment Button & Fee Tier Helper Functions
 function getRazorpayButtonId(finalPercent) {
-  if (finalPercent >= 90) return 'pl_TWpY9yfmv4wtpC'; // 50% (18–20 Marks) -> ₹150
-  if (finalPercent >= 80) return 'pl_TWq0S9gDYDaxBa'; // 40% (16–17 Marks) -> ₹180
-  if (finalPercent >= 70) return 'pl_TX5FhAUVPOtHZj'; // 30% (14–15 Marks) -> ₹210
-  if (finalPercent >= 60) return 'pl_TX5GaOEkFfaQ36'; // 20% (12–13 Marks) -> ₹240
-  if (finalPercent >= 50) return 'pl_TX5HLh5S0cjrrE'; // 10% (10–11 Marks) -> ₹270
-  return 'pl_TX5IQ5tIp0H5ZV';                          // 0% (0–9 Marks) -> ₹300 tier
+  if (finalPercent >= 90) return 'pl_Tpkl4ZxKTaASbH'; // 50% (18–20 Marks) -> ₹150
+  if (finalPercent >= 80) return 'pl_TpkkCZMK2iWHuG'; // 40% (16–17 Marks) -> ₹180
+  if (finalPercent >= 70) return 'pl_TpkiutjS7kXpyu'; // 30% (14–15 Marks) -> ₹210
+  if (finalPercent >= 60) return 'pl_Tpkh5E01Fjubr8'; // 20% (12–13 Marks) -> ₹240
+  if (finalPercent >= 50) return 'pl_TpkfUDUfdHo57Y'; // 10% (10–11 Marks) -> ₹270
+  return 'pl_TpkcwnnShLhBEN';                          // 0% (0–9 Marks) -> ₹300 tier
 }
 
 function getTierPayableAmount(finalPercent) {
@@ -1795,7 +1795,7 @@ async function payWithRazorpay() {
 
   showToast("Opening secure Razorpay Checkout...");
 
-  let keyId = appConfig.razorpayKeyId || 'rzp_live_TWovefRP5bpHg0';
+  let keyId = appConfig.razorpayKeyId || 'rzp_live_TpknmtxSHUpMFv';
   let orderId = undefined;
   let amountVal = (lastCalculatedResult ? lastCalculatedResult.payableAmount : 1) * 100;
 
@@ -2013,9 +2013,9 @@ function setGender(g) {
 async function getNextPassId(categoryTable) {
   initSupabase();
   const targetTable = categoryTable || 'DYS_male_student_Saturday';
-  let startSeq = 2523;
-  let minSeq = 2524;
-  let maxPassNum = 2523;
+  let startSeq = 2526;
+  let minSeq = 2527;
+  let maxPassNum = 2526;
   
   if (supabaseClient) {
     try {

@@ -17,7 +17,7 @@ const ADMIN_SECRET = process.env.ADMIN_SECRET || 'admin123';
 const ADMIN_CASH_PIN = process.env.ADMIN_CASH_PIN || '108108';
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://phiuzlbeizzxqzxgpbiq.supabase.co';
 const SUPABASE_KEY = process.env.SUPABASE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBoaXV6bGJlaXp6eHF6eGdwYmlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc3MjExNDEsImV4cCI6MjEwMzI5NzE0MX0.cggUAxqSe4FsfvPvEsPQUKVJy5e_t9kus1KInViXaKU';
-const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || 'rzp_test_TUMKfqBFQVTqvw';
+const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || 'rzp_live_TpknmtxSHUpMFv';
 const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
 
 let razorpayInstance = null;
@@ -79,26 +79,26 @@ function calculateTrustedFee(answers) {
   const finalPercent = Math.max(0, Math.round(rawPercent));
 
   let discountPercentage = 0;
-  let buttonId = 'pl_TjmNQh9MCQb0ut';
+  let buttonId = 'pl_TpkcwnnShLhBEN';
 
   if (finalPercent >= 90) {
     discountPercentage = 50;
-    buttonId = 'pl_TWpY9yfmv4wtpC';
+    buttonId = 'pl_Tpkl4ZxKTaASbH';
   } else if (finalPercent >= 80) {
     discountPercentage = 40;
-    buttonId = 'pl_TWq0S9gDYDaxBa';
+    buttonId = 'pl_TpkkCZMK2iWHuG';
   } else if (finalPercent >= 70) {
     discountPercentage = 30;
-    buttonId = 'pl_TX5FhAUVPOtHZj';
+    buttonId = 'pl_TpkiutjS7kXpyu';
   } else if (finalPercent >= 60) {
     discountPercentage = 20;
-    buttonId = 'pl_TX5GaOEkFfaQ36';
+    buttonId = 'pl_Tpkh5E01Fjubr8';
   } else if (finalPercent >= 50) {
     discountPercentage = 10;
-    buttonId = 'pl_TX5HLh5S0cjrrE';
+    buttonId = 'pl_TpkfUDUfdHo57Y';
   } else {
     discountPercentage = 0;
-    buttonId = 'pl_TjmNQh9MCQb0ut';
+    buttonId = 'pl_TpkcwnnShLhBEN';
   }
 
   const baseFee = 300;

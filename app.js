@@ -2013,9 +2013,9 @@ function setGender(g) {
 async function getNextPassId(categoryTable) {
   initSupabase();
   const targetTable = categoryTable || 'DYS_male_student_Saturday';
-  let startSeq = 2526;
-  let minSeq = 2527;
-  let maxPassNum = 2526;
+  let startSeq = 2536;
+  let minSeq = 2537;
+  let maxPassNum = 2536;
   
   if (supabaseClient) {
     try {

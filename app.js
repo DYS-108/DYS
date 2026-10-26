@@ -2013,9 +2013,9 @@ function setGender(g) {
 async function getNextPassId(categoryTable) {
   initSupabase();
   const targetTable = categoryTable || 'DYS_male_student_Saturday';
-  let startSeq = 2536;
-  let minSeq = 2537;
-  let maxPassNum = 2536;
+  let startSeq = 2537;
+  let minSeq = 2538;
+  let maxPassNum = 2537;
   
   if (supabaseClient) {
     try {
@@ -2317,7 +2317,7 @@ async function saveRegistrationToSupabase(record) {
 
     const utrVal = (currentPaymentData && currentPaymentData.utr) || (document.getElementById('input-utr') ? document.getElementById('input-utr').value.trim() : null);
 
-    const payload = {
+    const basePayload = {
       pass_id: record.regPassId,
       full_name: sData.name,
       age: parseInt(sData.age) || 0,
@@ -2331,15 +2331,25 @@ async function saveRegistrationToSupabase(record) {
       quiz_score: (record.result && record.result.netScore !== undefined) ? record.result.netScore : (lastCalculatedResult ? lastCalculatedResult.netScore : 0),
       percentage: (record.result && record.result.finalPercent !== undefined) ? record.result.finalPercent : (lastCalculatedResult ? lastCalculatedResult.finalPercent : 0),
       paid_amount: (record.result && record.result.payableAmount !== undefined) ? record.result.payableAmount : (lastCalculatedResult ? lastCalculatedResult.payableAmount : 0),
-      address: sData.address || null,
-      payment_mode: payMethod,
-      language: currentLang,
-      remarks: sData.remarks || null
+      language: currentLang
     };
+
+    let combinedRemarks = sData.remarks || '';
+    if (sData.address) {
+      combinedRemarks = (combinedRemarks ? combinedRemarks + ' | ' : '') + 'Address: ' + sData.address;
+    }
+    if (payMethod) {
+      combinedRemarks = (combinedRemarks ? combinedRemarks + ' | ' : '') + 'Mode: ' + payMethod;
+    }
 
     // 1. Master Registrations Table Save (Upsert by pass_id to prevent duplicates)
     try {
-      const { data: mData, error: mError } = await supabaseClient.from('registrations').upsert([payload], { onConflict: 'pass_id' });
+      const masterPayload = {
+        ...basePayload,
+        remarks: combinedRemarks || null,
+        utr_number: utrVal || null
+      };
+      const { data: mData, error: mError } = await supabaseClient.from('registrations').upsert([masterPayload], { onConflict: 'pass_id' });
       if (mError) {
         console.warn("Master table save warning:", mError);
       } else {
@@ -2358,7 +2368,20 @@ async function saveRegistrationToSupabase(record) {
       categoryTable = (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday';
     }
 
-    const catPayload = { ...payload };
+    let catPayload = {
+      ...basePayload,
+      remarks: combinedRemarks || null
+    };
+
+    if (categoryTable === 'DYS_male_student_Saturday') {
+      catPayload.address = sData.address || null;
+      catPayload.payment_mode = payMethod;
+      catPayload.remarks = sData.remarks || null;
+    } else if (categoryTable === 'registrations_student_male') {
+      catPayload.Payment_mode = payMethod;
+    } else {
+      catPayload.utr_number = utrVal || null;
+    }
 
     const { data: catData, error: catError } = await supabaseClient.from(categoryTable).upsert([catPayload], { onConflict: 'pass_id' });
     if (catError) {

@@ -760,8 +760,16 @@ async function syncToSupabase(reg, payment) {
       modeStr = 'RAZORPAY';
     }
 
-    const payload = {
-      pass_id: reg.registration_id,
+    let combinedRemarks = reg.remarks || '';
+    if (reg.address) {
+      combinedRemarks = (combinedRemarks ? combinedRemarks + ' | ' : '') + 'Address: ' + reg.address;
+    }
+    if (modeStr) {
+      combinedRemarks = (combinedRemarks ? combinedRemarks + ' | ' : '') + 'Mode: ' + modeStr;
+    }
+
+    const basePayload = {
+      pass_id: reg.pass_id || reg.registration_id,
       full_name: reg.full_name || 'Participant',
       age: parseInt(reg.age) || 0,
       whatsapp_number: reg.whatsapp_number || '',
@@ -774,17 +782,17 @@ async function syncToSupabase(reg, payment) {
       quiz_score: reg.quiz_score !== undefined ? reg.quiz_score : 20,
       percentage: reg.percentage !== undefined ? reg.percentage : 100,
       paid_amount: (payment && payment.amount) || reg.calculated_fee || 150,
-      address: reg.address || null,
-      payment_mode: modeStr,
-      Payment_mode: modeStr,
-      language: reg.language || 'en',
-      terms_accepted: reg.terms_accepted !== undefined ? reg.terms_accepted : true,
-      terms_accepted_at: reg.terms_accepted_at || (reg.created_at || new Date().toISOString()),
-      remarks: reg.remarks || null
+      language: reg.language || 'en'
     };
 
     // 1. Sync to Master registrations table
     try {
+      const cleanUrl = SUPABASE_URL.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '') + '/rest/v1/registrations';
+      const masterPayload = {
+        ...basePayload,
+        remarks: combinedRemarks || null,
+        utr_number: (payment && (payment.utr || payment.razorpay_payment_id)) || null
+      };
       await fetch(cleanUrl, {
         method: 'POST',
         headers: {
@@ -793,11 +801,11 @@ async function syncToSupabase(reg, payment) {
           'Content-Type': 'application/json',
           'Prefer': 'return=representation,resolution=merge-duplicates'
         },
-        body: JSON.stringify(payload)
+        body: JSON.stringify(masterPayload)
       });
     } catch (mErr) { console.warn("[Supabase Master Sync Warning]:", mErr.message); }
 
-    // 2. Sync to Category Table (e.g. DYS_male_student_Saturday)
+    // 2. Sync to Category Table (e.g. registrations_married_male)
     let categoryTable = 'DYS_male_student_Saturday';
     const mStatus = (reg.marital_status || 'single').toLowerCase();
     const gGender = (reg.gender || 'male').toLowerCase();
@@ -808,7 +816,20 @@ async function syncToSupabase(reg, payment) {
       categoryTable = (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday';
     }
 
-    const catPayload = { ...payload };
+    let catPayload = {
+      ...basePayload,
+      remarks: combinedRemarks || null
+    };
+
+    if (categoryTable === 'DYS_male_student_Saturday') {
+      catPayload.address = reg.address || null;
+      catPayload.payment_mode = modeStr;
+      catPayload.remarks = reg.remarks || null;
+    } else if (categoryTable === 'registrations_student_male') {
+      catPayload.Payment_mode = modeStr;
+    } else {
+      catPayload.utr_number = (payment && (payment.utr || payment.razorpay_payment_id)) || null;
+    }
 
     const catUrl = SUPABASE_URL.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '') + '/rest/v1/' + categoryTable;
     const catRes = await fetch(catUrl, {

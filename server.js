@@ -749,15 +749,24 @@ app.post('/api/registration/complete', (req, res) => {
 
 // Helper: Server-side Supabase Cloud DB Sync
 async function syncToSupabase(reg, payment) {
-  if (!SUPABASE_URL || !SUPABASE_KEY || SUPABASE_URL === 'YOUR_SUPABASE_PROJECT_URL') return;
+  if (!SUPABASE_URL || !SUPABASE_KEY || SUPABASE_URL === 'YOUR_SUPABASE_PROJECT_URL') {
+    return { masterOk: false, categoryOk: false };
+  }
+  // Skip pre-registration placeholder records (created before the candidate fills out the form)
+  if (!reg || (!reg.pass_id && (!reg.full_name || reg.full_name === 'Candidate'))) {
+    return { masterOk: false, categoryOk: false, skipped: true };
+  }
+
+  let masterOk = false;
+  let categoryOk = false;
+  const baseSbUrl = SUPABASE_URL.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+
   try {
-    const cleanUrl = SUPABASE_URL.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '') + '/rest/v1/registrations';
     let modeStr = 'ONLINE';
-    if (payment && payment.method) {
-      const pm = String(payment.method).toUpperCase();
+    const rawMode = (payment && (payment.method || payment.payment_method)) || reg.payment_mode;
+    if (rawMode) {
+      const pm = String(rawMode).toUpperCase();
       modeStr = pm.includes('CASH') ? 'CASH' : (pm.includes('RAZORPAY') ? 'RAZORPAY' : pm);
-    } else if (payment) {
-      modeStr = 'RAZORPAY';
     }
 
     let combinedRemarks = reg.remarks || '';
@@ -787,13 +796,13 @@ async function syncToSupabase(reg, payment) {
 
     // 1. Sync to Master registrations table
     try {
-      const cleanUrl = SUPABASE_URL.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '') + '/rest/v1/registrations';
+      const cleanUrl = `${baseSbUrl}/rest/v1/registrations?on_conflict=pass_id`;
       const masterPayload = {
         ...basePayload,
         remarks: combinedRemarks || null,
-        utr_number: (payment && (payment.utr || payment.razorpay_payment_id)) || null
+        utr_number: (payment && (payment.utr || payment.razorpay_payment_id)) || reg.utr || null
       };
-      await fetch(cleanUrl, {
+      const mRes = await fetch(cleanUrl, {
         method: 'POST',
         headers: {
           'apikey': SUPABASE_KEY,
@@ -803,9 +812,13 @@ async function syncToSupabase(reg, payment) {
         },
         body: JSON.stringify(masterPayload)
       });
+      masterOk = mRes.ok;
+      if (!mRes.ok) {
+        console.warn("[Supabase Master Sync Warning]:", await mRes.text());
+      }
     } catch (mErr) { console.warn("[Supabase Master Sync Warning]:", mErr.message); }
 
-    // 2. Sync to Category Table (e.g. registrations_married_male)
+    // 2. Sync to Category Table (e.g. DYS_male_student_Saturday)
     let categoryTable = 'DYS_male_student_Saturday';
     const mStatus = (reg.marital_status || 'single').toLowerCase();
     const gGender = (reg.gender || 'male').toLowerCase();
@@ -828,10 +841,10 @@ async function syncToSupabase(reg, payment) {
     } else if (categoryTable === 'registrations_student_male') {
       catPayload.Payment_mode = modeStr;
     } else {
-      catPayload.utr_number = (payment && (payment.utr || payment.razorpay_payment_id)) || null;
+      catPayload.utr_number = (payment && (payment.utr || payment.razorpay_payment_id)) || reg.utr || null;
     }
 
-    const catUrl = SUPABASE_URL.trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '') + '/rest/v1/' + categoryTable;
+    const catUrl = `${baseSbUrl}/rest/v1/${categoryTable}?on_conflict=pass_id`;
     const catRes = await fetch(catUrl, {
       method: 'POST',
       headers: {
@@ -844,7 +857,8 @@ async function syncToSupabase(reg, payment) {
     });
 
     if (catRes.ok) {
-      console.log(`[Supabase Category Sync Success] Saved to BOTH master and ${categoryTable}.`);
+      categoryOk = true;
+      console.log(`[Supabase Category Sync Success] Saved to ${categoryTable} (masterOk=${masterOk}).`);
     } else {
       const errText = await catRes.text();
       console.warn(`[Supabase Category Sync Warning ${categoryTable}]:`, errText);
@@ -852,6 +866,8 @@ async function syncToSupabase(reg, payment) {
   } catch (e) {
     console.error("[Supabase Sync Exception]:", e.message);
   }
+
+  return { masterOk, categoryOk };
 }
 
 // -----------------------------------------------------------------------------
@@ -859,9 +875,9 @@ async function syncToSupabase(reg, payment) {
 // -----------------------------------------------------------------------------
 
 // Save or Update Full Isolated Student Registration Container
-app.post('/api/registrations/complete', (req, res) => {
+app.post('/api/registrations/complete', async (req, res) => {
   try {
-    const { studentData, result, regPassId, userAnswers, timestamp } = req.body;
+    const { studentData, result, regPassId, userAnswers, timestamp, paymentMode, utr, language } = req.body;
     if (!studentData || !regPassId) {
       return res.status(400).json({ error: 'Missing required student data or pass ID.' });
     }
@@ -891,6 +907,8 @@ app.post('/api/registrations/complete', (req, res) => {
     studentContainer.marital_status = studentData.maritalStatus || 'single';
     studentContainer.gender = studentData.gender || 'male';
     studentContainer.address = studentData.address || '';
+    studentContainer.remarks = studentData.remarks || null;
+    studentContainer.language = language || studentData.language || 'en';
     studentContainer.quiz_score = result ? result.netScore : 0;
     studentContainer.percentage = result ? result.finalPercent : 0;
     studentContainer.calculated_fee = result ? result.payableAmount : 300;
@@ -902,13 +920,27 @@ app.post('/api/registrations/complete', (req, res) => {
     const pToken = req.body.pass_token || crypto.randomBytes(6).toString('hex');
     studentContainer.pass_token = studentContainer.pass_token || pToken;
 
+    const existingPay = db.payments.find(p => p.registration_id === regId);
+    const resolvedMethod = paymentMode || (existingPay && (existingPay.payment_method || (existingPay.verified_by && existingPay.verified_by.includes('Cash') ? 'CASH' : 'RAZORPAY'))) || 'ONLINE';
+    const resolvedUtr = utr || (existingPay && (existingPay.utr || existingPay.razorpay_payment_id)) || null;
+    studentContainer.payment_mode = resolvedMethod;
+    studentContainer.utr = resolvedUtr;
+
     writeDB(db);
+
+    const syncResult = await syncToSupabase(studentContainer, {
+      amount: studentContainer.calculated_fee,
+      method: resolvedMethod,
+      utr: resolvedUtr
+    });
 
     return res.json({
       success: true,
       message: 'Student container successfully saved.',
       student: studentContainer,
-      pass_token: studentContainer.pass_token
+      pass_token: studentContainer.pass_token,
+      supabaseSynced: Boolean(syncResult && syncResult.categoryOk),
+      masterSynced: Boolean(syncResult && syncResult.masterOk)
     });
   } catch (err) {
     console.error("Error saving student container:", err);

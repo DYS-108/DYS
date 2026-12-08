@@ -36,8 +36,8 @@ let appConfig = {
 
 // WhatsApp Group Target Links
 const whatsappGroups = {
-  male: 'https://chat.whatsapp.com/H3bQpkCI4YWL5K8ZeS4z8n',
-  student_male: 'https://chat.whatsapp.com/H3bQpkCI4YWL5K8ZeS4z8n',
+  male: 'https://chat.whatsapp.com/C5K8i7qNUevGBRiS5dZWoQ',
+  student_male: 'https://chat.whatsapp.com/C5K8i7qNUevGBRiS5dZWoQ',
   female: 'https://chat.whatsapp.com/F3OaHWKPzewJGdbBHqti2l?s=sw&p=a&mlu=4',
   married: 'https://chat.whatsapp.com/FcQnF0RYwBd1G48OdKNsWN?s=sw&p=a&mlu=4'
 };
@@ -2013,9 +2013,9 @@ function setGender(g) {
 async function getNextPassId(categoryTable) {
   initSupabase();
   const targetTable = categoryTable || 'DYS_male_student_Saturday';
-  let startSeq = 2540;
-  let minSeq = 2541;
-  let maxPassNum = 2540;
+  let startSeq = 2544;
+  let minSeq = 2545;
+  let maxPassNum = 2544;
   
   if (supabaseClient) {
     try {
@@ -2264,8 +2264,12 @@ async function completeRegistrationAndGeneratePass() {
   // Persist pass record so returning from WhatsApp or reloads stay on pass!
   localStorage.setItem('dys_current_pass_record', JSON.stringify(record));
 
-  // Save to Supabase Cloud Database (if configured)
-  await saveRegistrationToSupabase(record);
+  // Save to Supabase Cloud Database & Backend Container (with retry if needed)
+  let saveResult = await saveRegistrationToSupabase(record);
+  if (!saveResult || !saveResult.ok) {
+    await new Promise(r => setTimeout(r, 600));
+    saveResult = await saveRegistrationToSupabase(record);
+  }
 
   switchScreen('screen-registration', 'screen-pass');
   saveAppState('screen-pass');
@@ -2279,7 +2283,11 @@ async function completeRegistrationAndGeneratePass() {
 
   // Confetti Explosion
   triggerConfetti();
-  showToast(uiText[currentLang].paymentSuccessToast);
+  if (saveResult && saveResult.ok) {
+    showToast(uiText[currentLang].paymentSuccessToast);
+  } else {
+    showToast("Pass generated locally, but cloud DB sync had a network issue. Please screenshot your pass & inform admin.");
+  }
 }
 
 // Supabase Cloud DB Client Integration
@@ -2300,115 +2308,131 @@ function initSupabase() {
 
 async function saveRegistrationToSupabase(record) {
   initSupabase();
-  if (!supabaseClient) {
-    console.warn("Supabase Client is not initialized. Please configure Supabase URL & Anon Key in Admin Settings (⚙️).");
-    return;
+
+  const sData = (record && record.studentData) ? record.studentData : studentData;
+  let payMethod = 'ONLINE';
+  if (currentPaymentData && currentPaymentData.method) {
+    const m = String(currentPaymentData.method).toUpperCase();
+    payMethod = m.includes('CASH') ? 'CASH' : (m.includes('RAZORPAY') ? 'RAZORPAY' : m);
+  } else {
+    payMethod = 'RAZORPAY';
   }
 
-  try {
-    const sData = (record && record.studentData) ? record.studentData : studentData;
-    let payMethod = 'ONLINE';
-    if (currentPaymentData && currentPaymentData.method) {
-      const m = String(currentPaymentData.method).toUpperCase();
-      payMethod = m.includes('CASH') ? 'CASH' : (m.includes('RAZORPAY') ? 'RAZORPAY' : m);
-    } else {
-      payMethod = 'RAZORPAY';
-    }
+  const utrVal = (currentPaymentData && currentPaymentData.utr) || (document.getElementById('input-utr') ? document.getElementById('input-utr').value.trim() : null);
 
-    const utrVal = (currentPaymentData && currentPaymentData.utr) || (document.getElementById('input-utr') ? document.getElementById('input-utr').value.trim() : null);
+  let categoryTable = 'DYS_male_student_Saturday';
+  const mStatus = (sData.maritalStatus || 'single').toLowerCase();
+  const gGender = (sData.gender || 'male').toLowerCase();
+  if (mStatus === 'married') {
+    categoryTable = (gGender === 'female') ? 'registrations_married_female' : 'registrations_married_male';
+  } else {
+    categoryTable = (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday';
+  }
 
-    const basePayload = {
-      pass_id: record.regPassId,
-      full_name: sData.name,
-      age: parseInt(sData.age) || 0,
-      whatsapp_number: sData.phone,
-      occupation: sData.occupation,
-      institution_or_company: sData.occupation === 'student' ? sData.college : sData.company,
-      degree_or_position: sData.occupation === 'student' ? sData.degree : sData.position,
-      branch: sData.branch || null,
-      marital_status: sData.maritalStatus,
-      gender: sData.gender || null,
-      quiz_score: (record.result && record.result.netScore !== undefined) ? record.result.netScore : (lastCalculatedResult ? lastCalculatedResult.netScore : 0),
-      percentage: (record.result && record.result.finalPercent !== undefined) ? record.result.finalPercent : (lastCalculatedResult ? lastCalculatedResult.finalPercent : 0),
-      paid_amount: (record.result && record.result.payableAmount !== undefined) ? record.result.payableAmount : (lastCalculatedResult ? lastCalculatedResult.payableAmount : 0),
-      language: currentLang
-    };
+  let masterSaved = false;
+  let categorySaved = false;
 
-    let combinedRemarks = sData.remarks || '';
-    if (sData.address) {
-      combinedRemarks = (combinedRemarks ? combinedRemarks + ' | ' : '') + 'Address: ' + sData.address;
-    }
-    if (payMethod) {
-      combinedRemarks = (combinedRemarks ? combinedRemarks + ' | ' : '') + 'Mode: ' + payMethod;
-    }
-
-    // 1. Master Registrations Table Save (Upsert by pass_id to prevent duplicates)
+  if (supabaseClient) {
     try {
-      const masterPayload = {
-        ...basePayload,
-        remarks: combinedRemarks || null,
-        utr_number: utrVal || null
+      const basePayload = {
+        pass_id: record.regPassId,
+        full_name: sData.name,
+        age: parseInt(sData.age) || 0,
+        whatsapp_number: sData.phone,
+        occupation: sData.occupation,
+        institution_or_company: sData.occupation === 'student' ? sData.college : sData.company,
+        degree_or_position: sData.occupation === 'student' ? sData.degree : sData.position,
+        branch: sData.branch || null,
+        marital_status: sData.maritalStatus,
+        gender: sData.gender || null,
+        quiz_score: (record.result && record.result.netScore !== undefined) ? record.result.netScore : (lastCalculatedResult ? lastCalculatedResult.netScore : 0),
+        percentage: (record.result && record.result.finalPercent !== undefined) ? record.result.finalPercent : (lastCalculatedResult ? lastCalculatedResult.finalPercent : 0),
+        paid_amount: (record.result && record.result.payableAmount !== undefined) ? record.result.payableAmount : (lastCalculatedResult ? lastCalculatedResult.payableAmount : 0),
+        language: currentLang
       };
-      const { data: mData, error: mError } = await supabaseClient.from('registrations').upsert([masterPayload], { onConflict: 'pass_id' });
-      if (mError) {
-        console.warn("Master table save warning:", mError);
-      } else {
-        console.log("Master registrations successfully saved to Supabase!", mData);
+
+      let combinedRemarks = sData.remarks || '';
+      if (sData.address) {
+        combinedRemarks = (combinedRemarks ? combinedRemarks + ' | ' : '') + 'Address: ' + sData.address;
       }
-    } catch (mErr) { console.warn("Master table save exception:", mErr); }
+      if (payMethod) {
+        combinedRemarks = (combinedRemarks ? combinedRemarks + ' | ' : '') + 'Mode: ' + payMethod;
+      }
 
-    // 2. Specific Category Table Save (e.g. DYS_male_student_Saturday)
-    let categoryTable = 'DYS_male_student_Saturday';
-    const mStatus = (sData.maritalStatus || 'single').toLowerCase();
-    const gGender = (sData.gender || 'male').toLowerCase();
+      // 1. Master Registrations Table Save (Upsert by pass_id to prevent duplicates)
+      try {
+        const masterPayload = {
+          ...basePayload,
+          remarks: combinedRemarks || null,
+          utr_number: utrVal || null
+        };
+        const { data: mData, error: mError } = await supabaseClient.from('registrations').upsert([masterPayload], { onConflict: 'pass_id' });
+        if (mError) {
+          console.warn("Master table save warning:", mError);
+        } else {
+          masterSaved = true;
+          console.log("Master registrations successfully saved to Supabase!", mData);
+        }
+      } catch (mErr) { console.warn("Master table save exception:", mErr); }
 
-    if (mStatus === 'married') {
-      categoryTable = (gGender === 'female') ? 'registrations_married_female' : 'registrations_married_male';
-    } else {
-      categoryTable = (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday';
+      // 2. Specific Category Table Save (e.g. DYS_male_student_Saturday)
+      let catPayload = {
+        ...basePayload,
+        remarks: combinedRemarks || null
+      };
+
+      if (categoryTable === 'DYS_male_student_Saturday') {
+        catPayload.address = sData.address || null;
+        catPayload.payment_mode = payMethod;
+        catPayload.remarks = sData.remarks || null;
+      } else if (categoryTable === 'registrations_student_male') {
+        catPayload.Payment_mode = payMethod;
+      } else {
+        catPayload.utr_number = utrVal || null;
+      }
+
+      const { data: catData, error: catError } = await supabaseClient.from(categoryTable).upsert([catPayload], { onConflict: 'pass_id' });
+      if (catError) {
+        console.warn(`Supabase Category Table (${categoryTable}) Save Warning:`, catError);
+      } else {
+        categorySaved = true;
+        console.log(`Registration successfully saved to BOTH master and Category DB (${categoryTable})!`, catData);
+      }
+    } catch (e) {
+      console.error("Supabase Connection Exception:", e);
     }
-
-    let catPayload = {
-      ...basePayload,
-      remarks: combinedRemarks || null
-    };
-
-    if (categoryTable === 'DYS_male_student_Saturday') {
-      catPayload.address = sData.address || null;
-      catPayload.payment_mode = payMethod;
-      catPayload.remarks = sData.remarks || null;
-    } else if (categoryTable === 'registrations_student_male') {
-      catPayload.Payment_mode = payMethod;
-    } else {
-      catPayload.utr_number = utrVal || null;
-    }
-
-    const { data: catData, error: catError } = await supabaseClient.from(categoryTable).upsert([catPayload], { onConflict: 'pass_id' });
-    if (catError) {
-      console.warn(`Supabase Category Table (${categoryTable}) Save Warning:`, catError);
-    } else {
-      console.log(`Registration successfully saved to BOTH master and Category DB (${categoryTable})!`, catData);
-    }
-
-    // 3. Sync to Backend Server Student Container
-    try {
-      fetch('/api/registrations/complete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          registration_id: currentRegistrationId || localStorage.getItem('dys_active_reg_id'),
-          studentData: sData,
-          result: record.result || lastCalculatedResult,
-          regPassId: record.regPassId,
-          pass_token: record.pass_token,
-          userAnswers: record.userAnswers || userAnswers,
-          timestamp: record.timestamp
-        })
-      }).catch(() => {});
-    } catch (apiErr) {}
-  } catch (e) {
-    console.error("Supabase Connection Exception:", e);
+  } else {
+    console.warn("Supabase Client is not initialized; falling back to backend sync.");
   }
+
+  // 3. Always sync to Backend Server Student Container (also acts as server-side Supabase fallback)
+  try {
+    const apiRes = await fetch('/api/registrations/complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        registration_id: currentRegistrationId || localStorage.getItem('dys_active_reg_id'),
+        studentData: sData,
+        result: record.result || lastCalculatedResult,
+        regPassId: record.regPassId,
+        pass_token: record.pass_token,
+        userAnswers: record.userAnswers || userAnswers,
+        timestamp: record.timestamp,
+        paymentMode: payMethod,
+        utr: utrVal,
+        language: currentLang
+      })
+    });
+    if (apiRes.ok) {
+      const apiData = await apiRes.json();
+      if (apiData.supabaseSynced) categorySaved = true;
+      if (apiData.masterSynced) masterSaved = true;
+    }
+  } catch (apiErr) {
+    console.warn("Backend registration sync warning:", apiErr);
+  }
+
+  return { ok: categorySaved, masterSaved, categorySaved };
 }
 
 // Targeted WhatsApp Group URL Configurator (Generic Button Text)
@@ -2419,12 +2443,12 @@ function updatePassWhatsAppButton() {
   const t = uiText[currentLang];
   let targetUrl = whatsappGroups.male;
 
-  if (studentData.occupation === 'student' && studentData.gender === 'male') {
-    targetUrl = whatsappGroups.student_male || whatsappGroups.male;
-  } else if (studentData.maritalStatus === 'married') {
+  if (studentData.maritalStatus === 'married') {
     targetUrl = whatsappGroups.married;
   } else if (studentData.gender === 'female') {
     targetUrl = whatsappGroups.female;
+  } else if (studentData.occupation === 'student' && studentData.gender === 'male') {
+    targetUrl = whatsappGroups.student_male || whatsappGroups.male;
   } else {
     targetUrl = whatsappGroups.male;
   }

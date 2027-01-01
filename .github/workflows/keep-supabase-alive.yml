@@ -1,0 +1,33 @@
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    # Runs every 2 days at 04:00 UTC (09:30 AM IST) to prevent Supabase Free Tier auto-pause
+    - cron: '0 4 */2 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST API
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then
+            echo "ERROR: Add SUPABASE_URL and SUPABASE_KEY under GitHub Repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          BASE_URL="${SUPABASE_URL%/}"
+          for TABLE in "DYS_male_student_Saturday" "registrations"; do
+            STATUS=$(curl -s -o /tmp/resp.txt -w "%{http_code}" \
+              -H "apikey: $SUPABASE_KEY" \
+              -H "Authorization: Bearer $SUPABASE_KEY" \
+              "${BASE_URL}/rest/v1/${TABLE}?select=pass_id&limit=1")
+            echo "$TABLE -> HTTP $STATUS"
+            if [ "$STATUS" -lt 200 ] || [ "$STATUS" -ge 300 ]; then
+              cat /tmp/resp.txt
+              exit 1
+            fi
+          done

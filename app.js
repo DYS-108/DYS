@@ -2283,8 +2283,10 @@ async function completeRegistrationAndGeneratePass() {
 
   // Confetti Explosion
   triggerConfetti();
-  if (saveResult && saveResult.ok) {
+  if (saveResult && saveResult.categorySaved) {
     showToast(uiText[currentLang].paymentSuccessToast);
+  } else if (saveResult && saveResult.backupSaved) {
+    showToast("Registration saved safely to backup! Cloud DB sync is delayed — please screenshot your pass.");
   } else {
     showToast("Pass generated locally, but cloud DB sync had a network issue. Please screenshot your pass & inform admin.");
   }
@@ -2331,6 +2333,7 @@ async function saveRegistrationToSupabase(record) {
 
   let masterSaved = false;
   let categorySaved = false;
+  let backupSaved = false;
 
   if (supabaseClient) {
     try {
@@ -2427,12 +2430,13 @@ async function saveRegistrationToSupabase(record) {
       const apiData = await apiRes.json();
       if (apiData.supabaseSynced) categorySaved = true;
       if (apiData.masterSynced) masterSaved = true;
+      if (apiData.backupSynced) backupSaved = true;
     }
   } catch (apiErr) {
     console.warn("Backend registration sync warning:", apiErr);
   }
 
-  return { ok: categorySaved, masterSaved, categorySaved };
+  return { ok: categorySaved || backupSaved, masterSaved, categorySaved, backupSaved };
 }
 
 // Targeted WhatsApp Group URL Configurator (Generic Button Text)

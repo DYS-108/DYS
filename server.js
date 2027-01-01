@@ -17,6 +17,8 @@ const ADMIN_SECRET = process.env.ADMIN_SECRET || 'admin123';
 const ADMIN_CASH_PIN = process.env.ADMIN_CASH_PIN || '108108';
 const SUPABASE_URL = process.env.SUPABASE_URL || 'https://phiuzlbeizzxqzxgpbiq.supabase.co';
 const SUPABASE_KEY = process.env.SUPABASE_KEY || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBoaXV6bGJlaXp6eHF6eGdwYmlxIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODc3MjExNDEsImV4cCI6MjEwMzI5NzE0MX0.cggUAxqSe4FsfvPvEsPQUKVJy5e_t9kus1KInViXaKU';
+const BACKUP_WEBHOOK_URL = process.env.BACKUP_WEBHOOK_URL || '';
+const BACKUP_WEBHOOK_SECRET = process.env.BACKUP_WEBHOOK_SECRET || '';
 const RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || 'rzp_live_TpknmtxSHUpMFv';
 const RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
 
@@ -42,7 +44,46 @@ app.get('/api/health', (req, res) => {
     status: 'ok',
     timestamp: new Date().toISOString(),
     razorpay_configured: !!(RAZORPAY_KEY_ID && RAZORPAY_KEY_SECRET),
+    backup_webhook_configured: !!BACKUP_WEBHOOK_URL,
     environment: process.env.VERCEL ? 'vercel' : 'local'
+  });
+});
+
+// Keep-Alive Endpoint (Called daily by Vercel Cron / external monitors to prevent Supabase Free Tier auto-pause)
+app.get('/api/keepalive', async (req, res) => {
+  const baseSbUrl = (SUPABASE_URL || '').trim().replace(/\/rest\/v1\/?$/i, '').replace(/\/+$/, '');
+  if (!baseSbUrl || !SUPABASE_KEY || baseSbUrl === 'YOUR_SUPABASE_PROJECT_URL') {
+    return res.status(503).json({ ok: false, supabase: 'not_configured', timestamp: new Date().toISOString() });
+  }
+
+  const tables = ['DYS_male_student_Saturday', 'registrations'];
+  const checks = {};
+  let anyOk = false;
+
+  await Promise.all(tables.map(async (table) => {
+    try {
+      const r = await fetch(`${baseSbUrl}/rest/v1/${table}?select=pass_id&limit=1`, {
+        method: 'GET',
+        headers: {
+          'apikey': SUPABASE_KEY,
+          'Authorization': `Bearer ${SUPABASE_KEY}`
+        },
+        signal: AbortSignal.timeout(8000)
+      });
+      checks[table] = { ok: r.ok, status: r.status };
+      if (r.ok) anyOk = true;
+    } catch (err) {
+      checks[table] = { ok: false, error: err.message };
+    }
+  }));
+
+  const statusCode = anyOk ? 200 : 503;
+  return res.status(statusCode).json({
+    ok: anyOk,
+    supabase: anyOk ? 'alive' : 'unreachable',
+    backup_webhook_configured: !!BACKUP_WEBHOOK_URL,
+    checks,
+    timestamp: new Date().toISOString()
   });
 });
 
@@ -739,13 +780,102 @@ app.post('/api/registration/complete', (req, res) => {
     writeDB(db);
 
     const payment = db.payments.find(p => p.registration_id === registration_id);
-    syncToSupabase(reg, payment);
+    Promise.allSettled([
+      syncToSupabase(reg, payment),
+      syncToBackupWebhook(reg, payment)
+    ]);
 
     return res.json({ success: true, registration: reg });
   } catch (err) {
     return res.status(500).json({ error: 'Error updating registration details.' });
   }
 });
+
+// Helper: Resolve Supabase / Backup Category Table Name
+function resolveCategoryTable(reg) {
+  const mStatus = ((reg && reg.marital_status) || 'single').toLowerCase();
+  const gGender = ((reg && reg.gender) || 'male').toLowerCase();
+  if (mStatus === 'married') {
+    return (gGender === 'female') ? 'registrations_married_female' : 'registrations_married_male';
+  }
+  return (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday';
+}
+
+// Helper: Server-side Second Permanent Backup (Google Sheets Apps Script Webhook)
+async function syncToBackupWebhook(reg, payment) {
+  if (!BACKUP_WEBHOOK_URL) {
+    return { ok: false, configured: false };
+  }
+  // Skip pre-registration placeholder records
+  if (!reg || (!reg.pass_id && (!reg.full_name || reg.full_name === 'Candidate'))) {
+    return { ok: false, configured: true, skipped: true };
+  }
+
+  try {
+    let modeStr = 'ONLINE';
+    const rawMode = (payment && (payment.method || payment.payment_method)) || reg.payment_mode;
+    if (rawMode) {
+      const pm = String(rawMode).toUpperCase();
+      modeStr = pm.includes('CASH') ? 'CASH' : (pm.includes('RAZORPAY') ? 'RAZORPAY' : pm);
+    }
+
+    const createdAtIso = reg.created_at || new Date().toISOString();
+    let createdAtIst = createdAtIso;
+    try {
+      createdAtIst = new Date(createdAtIso).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true });
+    } catch (e) {}
+
+    const payload = {
+      secret: BACKUP_WEBHOOK_SECRET || undefined,
+      category_table: resolveCategoryTable(reg),
+      pass_id: reg.pass_id || reg.registration_id,
+      created_at_ist: createdAtIst,
+      created_at_iso: createdAtIso,
+      full_name: reg.full_name || 'Participant',
+      age: parseInt(reg.age) || 0,
+      whatsapp_number: reg.whatsapp_number || '',
+      occupation: reg.occupation || 'student',
+      institution_or_company: reg.institution_or_company || '',
+      degree_or_position: reg.degree_or_position || '',
+      branch: reg.branch || '',
+      marital_status: reg.marital_status || 'single',
+      gender: reg.gender || '',
+      quiz_score: reg.quiz_score !== undefined ? reg.quiz_score : 0,
+      percentage: reg.percentage !== undefined ? reg.percentage : 0,
+      paid_amount: (payment && payment.amount) || reg.calculated_fee || 0,
+      payment_mode: modeStr,
+      utr_or_payment_id: (payment && (payment.utr || payment.razorpay_payment_id)) || reg.utr || '',
+      address: reg.address || '',
+      language: reg.language || 'en',
+      remarks: reg.remarks || ''
+    };
+
+    const res = await fetch(BACKUP_WEBHOOK_URL.trim(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(8000)
+    });
+
+    if (res.ok) {
+      const txt = await res.text();
+      let parsed = null;
+      try { parsed = JSON.parse(txt); } catch (_) {}
+      if (parsed && parsed.ok === false) {
+        console.warn(`[Backup Webhook Rejected] ${payload.pass_id}:`, parsed.error || txt.slice(0, 200));
+        return { ok: false, configured: true, error: parsed.error || 'Webhook rejected payload' };
+      }
+      console.log(`[Backup Webhook Success] Saved ${payload.pass_id} (${payload.category_table}):`, txt.slice(0, 120));
+      return { ok: true, configured: true };
+    }
+    console.warn(`[Backup Webhook Warning] HTTP ${res.status}:`, (await res.text()).slice(0, 200));
+    return { ok: false, configured: true };
+  } catch (err) {
+    console.error('[Backup Webhook Exception]:', err.message);
+    return { ok: false, configured: true, error: err.message };
+  }
+}
 
 // Helper: Server-side Supabase Cloud DB Sync
 async function syncToSupabase(reg, payment) {
@@ -810,7 +940,8 @@ async function syncToSupabase(reg, payment) {
           'Content-Type': 'application/json',
           'Prefer': 'return=representation,resolution=merge-duplicates'
         },
-        body: JSON.stringify(masterPayload)
+        body: JSON.stringify(masterPayload),
+        signal: AbortSignal.timeout(8000)
       });
       masterOk = mRes.ok;
       if (!mRes.ok) {
@@ -819,15 +950,7 @@ async function syncToSupabase(reg, payment) {
     } catch (mErr) { console.warn("[Supabase Master Sync Warning]:", mErr.message); }
 
     // 2. Sync to Category Table (e.g. DYS_male_student_Saturday)
-    let categoryTable = 'DYS_male_student_Saturday';
-    const mStatus = (reg.marital_status || 'single').toLowerCase();
-    const gGender = (reg.gender || 'male').toLowerCase();
-
-    if (mStatus === 'married') {
-      categoryTable = (gGender === 'female') ? 'registrations_married_female' : 'registrations_married_male';
-    } else {
-      categoryTable = (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday';
-    }
+    const categoryTable = resolveCategoryTable(reg);
 
     let catPayload = {
       ...basePayload,
@@ -853,7 +976,8 @@ async function syncToSupabase(reg, payment) {
         'Content-Type': 'application/json',
         'Prefer': 'return=representation,resolution=merge-duplicates'
       },
-      body: JSON.stringify(catPayload)
+      body: JSON.stringify(catPayload),
+      signal: AbortSignal.timeout(8000)
     });
 
     if (catRes.ok) {
@@ -928,11 +1052,20 @@ app.post('/api/registrations/complete', async (req, res) => {
 
     writeDB(db);
 
-    const syncResult = await syncToSupabase(studentContainer, {
+    const paymentPayload = {
       amount: studentContainer.calculated_fee,
       method: resolvedMethod,
       utr: resolvedUtr
-    });
+    };
+
+    // Run Supabase sync and permanent backup webhook in parallel so a failure in one never blocks the other
+    const [sbSettled, backupSettled] = await Promise.allSettled([
+      syncToSupabase(studentContainer, paymentPayload),
+      syncToBackupWebhook(studentContainer, paymentPayload)
+    ]);
+
+    const syncResult = sbSettled.status === 'fulfilled' ? sbSettled.value : { masterOk: false, categoryOk: false };
+    const backupResult = backupSettled.status === 'fulfilled' ? backupSettled.value : { ok: false, configured: !!BACKUP_WEBHOOK_URL };
 
     return res.json({
       success: true,
@@ -940,7 +1073,9 @@ app.post('/api/registrations/complete', async (req, res) => {
       student: studentContainer,
       pass_token: studentContainer.pass_token,
       supabaseSynced: Boolean(syncResult && syncResult.categoryOk),
-      masterSynced: Boolean(syncResult && syncResult.masterOk)
+      masterSynced: Boolean(syncResult && syncResult.masterOk),
+      backupSynced: Boolean(backupResult && backupResult.ok),
+      backupConfigured: Boolean(backupResult && backupResult.configured)
     });
   } catch (err) {
     console.error("Error saving student container:", err);

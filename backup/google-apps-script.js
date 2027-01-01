@@ -65,8 +65,8 @@ function doPost(e) {
     // 1. Save to Master_Backup sheet
     upsertRow(ss, 'Master_Backup', data.pass_id, rowValues);
 
-    // 2. Save to Category sheet (e.g. DYS_male_student_Saturday)
-    const categoryName = String(data.category_table || 'DYS_male_student_Saturday').slice(0, 99);
+    // 2. Save to Category sheet (e.g. DYS_male_student_Saturday1)
+    const categoryName = String(data.category_table || 'DYS_male_student_Saturday1').slice(0, 99);
     upsertRow(ss, categoryName, data.pass_id, rowValues);
 
     return jsonResponse({ ok: true, pass_id: data.pass_id, category: categoryName });

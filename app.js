@@ -2012,10 +2012,10 @@ function setGender(g) {
 // Sequential Pass ID Generator Counter (ISKCON-REG-2046, 2047...)
 async function getNextPassId(categoryTable) {
   initSupabase();
-  const targetTable = categoryTable || 'DYS_male_student_Saturday';
-  let startSeq = 2544;
-  let minSeq = 2545;
-  let maxPassNum = 2544;
+  const targetTable = categoryTable || 'DYS_male_student_Saturday1';
+  let startSeq = (targetTable === 'DYS_male_student_Saturday1') ? 2099 : 2544;
+  let minSeq = startSeq + 1;
+  let maxPassNum = startSeq;
   
   if (supabaseClient) {
     try {
@@ -2219,13 +2219,13 @@ async function completeRegistrationAndGeneratePass() {
   studentData.position = document.getElementById('input-position') ? document.getElementById('input-position').value.trim() : '';
   studentData.remarks = document.getElementById('input-remarks') ? document.getElementById('input-remarks').value.trim() : '';
 
-  let categoryTable = 'DYS_male_student_Saturday';
+  let categoryTable = 'DYS_male_student_Saturday1';
   const mStatus = (studentData.maritalStatus || 'single').toLowerCase();
   const gGender = (studentData.gender || 'male').toLowerCase();
   if (mStatus === 'married') {
     categoryTable = (gGender === 'female') ? 'registrations_married_female' : 'registrations_married_male';
   } else {
-    categoryTable = (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday';
+    categoryTable = (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday1';
   }
 
   let regPassId = null;
@@ -2322,13 +2322,13 @@ async function saveRegistrationToSupabase(record) {
 
   const utrVal = (currentPaymentData && currentPaymentData.utr) || (document.getElementById('input-utr') ? document.getElementById('input-utr').value.trim() : null);
 
-  let categoryTable = 'DYS_male_student_Saturday';
+  let categoryTable = 'DYS_male_student_Saturday1';
   const mStatus = (sData.maritalStatus || 'single').toLowerCase();
   const gGender = (sData.gender || 'male').toLowerCase();
   if (mStatus === 'married') {
     categoryTable = (gGender === 'female') ? 'registrations_married_female' : 'registrations_married_male';
   } else {
-    categoryTable = (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday';
+    categoryTable = (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday1';
   }
 
   let masterSaved = false;
@@ -2378,13 +2378,13 @@ async function saveRegistrationToSupabase(record) {
         }
       } catch (mErr) { console.warn("Master table save exception:", mErr); }
 
-      // 2. Specific Category Table Save (e.g. DYS_male_student_Saturday)
+      // 2. Specific Category Table Save (e.g. DYS_male_student_Saturday1)
       let catPayload = {
         ...basePayload,
         remarks: combinedRemarks || null
       };
 
-      if (categoryTable === 'DYS_male_student_Saturday') {
+      if (categoryTable === 'DYS_male_student_Saturday1' || categoryTable === 'DYS_male_student_Saturday') {
         catPayload.address = sData.address || null;
         catPayload.payment_mode = payMethod;
         catPayload.remarks = sData.remarks || null;

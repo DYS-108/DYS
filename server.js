@@ -56,7 +56,7 @@ app.get('/api/keepalive', async (req, res) => {
     return res.status(503).json({ ok: false, supabase: 'not_configured', timestamp: new Date().toISOString() });
   }
 
-  const tables = ['DYS_male_student_Saturday', 'registrations'];
+  const tables = ['DYS_male_student_Saturday1', 'DYS_male_student_Saturday', 'registrations'];
   const checks = {};
   let anyOk = false;
 
@@ -798,7 +798,7 @@ function resolveCategoryTable(reg) {
   if (mStatus === 'married') {
     return (gGender === 'female') ? 'registrations_married_female' : 'registrations_married_male';
   }
-  return (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday';
+  return (gGender === 'female') ? 'registrations_student_female' : 'DYS_male_student_Saturday1';
 }
 
 // Helper: Server-side Second Permanent Backup (Google Sheets Apps Script Webhook)
@@ -949,7 +949,7 @@ async function syncToSupabase(reg, payment) {
       }
     } catch (mErr) { console.warn("[Supabase Master Sync Warning]:", mErr.message); }
 
-    // 2. Sync to Category Table (e.g. DYS_male_student_Saturday)
+    // 2. Sync to Category Table (e.g. DYS_male_student_Saturday1)
     const categoryTable = resolveCategoryTable(reg);
 
     let catPayload = {
@@ -957,7 +957,7 @@ async function syncToSupabase(reg, payment) {
       remarks: combinedRemarks || null
     };
 
-    if (categoryTable === 'DYS_male_student_Saturday') {
+    if (categoryTable === 'DYS_male_student_Saturday1' || categoryTable === 'DYS_male_student_Saturday') {
       catPayload.address = reg.address || null;
       catPayload.payment_mode = modeStr;
       catPayload.remarks = reg.remarks || null;

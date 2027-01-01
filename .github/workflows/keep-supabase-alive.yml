@@ -20,7 +20,7 @@ jobs:
             exit 1
           fi
           BASE_URL="${SUPABASE_URL%/}"
-          for TABLE in "DYS_male_student_Saturday" "registrations"; do
+          for TABLE in "DYS_male_student_Saturday1" "DYS_male_student_Saturday" "registrations"; do
             STATUS=$(curl -s -o /tmp/resp.txt -w "%{http_code}" \
               -H "apikey: $SUPABASE_KEY" \
               -H "Authorization: Bearer $SUPABASE_KEY" \
